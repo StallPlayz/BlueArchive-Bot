@@ -13,8 +13,23 @@ import {
   type StringSelectMenuInteraction,
 } from "discord.js";
 import { eq } from "drizzle-orm";
-import { formatStudentProfilePages } from "./command-formatters.js";
-import { availableBosses, listStudentGroups, paginate, studentsInGroup } from "./directory-data.js";
+import {
+  formatStudentProfilePages,
+  studentDisplayName,
+} from "./command-formatters.js";
+import {
+  availableBosses,
+  listStudentGroups,
+  paginate,
+  studentClubName,
+  studentsInGroup,
+} from "./directory-data.js";
+import { loadClubOverrides, type ClubOverrides } from "./club-overrides.js";
+import { loadSchoolOverrides, type SchoolOverrides } from "./school-overrides.js";
+import {
+  loadStudentNameOverrides,
+  type StudentNameOverrides,
+} from "./student-name-overrides.js";
 import { formatRoadmapEmbed } from "./formatter.js";
 import type { Config } from "../config.js";
 import type { Database } from "../db/postgres.js";
@@ -73,12 +88,23 @@ function studentPageButtons(
   filter: string,
   page: number,
   pageCount: number,
+  groupPage: number,
 ): MessageComponentRow {
   const encodedFilter = encodeFilter(filter);
-  return new ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>().addComponents(
-    button(`student-page|${scope}|${encodedFilter}|${page - 1}`, "Previous", page === 0),
-    button(`student-page|${scope}|${encodedFilter}|${page + 1}`, "Next", page >= pageCount - 1),
-  );
+  const components = [
+    button(`student-page|${scope}|${encodedFilter}|${page - 1}|${groupPage}`, "Previous", page === 0),
+    button(`student-page|${scope}|${encodedFilter}|${page + 1}|${groupPage}`, "Next", page >= pageCount - 1),
+  ];
+  if (scope === "academy" || scope === "club") {
+    components.push(
+      button(
+        `student-back|${scope}|${groupPage}`,
+        scope === "academy" ? "Back to academies" : "Back to clubs",
+        false,
+      ),
+    );
+  }
+  return new ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>().addComponents(...components);
 }
 
 function groupPageButtons(
@@ -106,22 +132,23 @@ function studentProfileButtons(
   scope: DirectoryScope,
   filter: string,
   listPage: number,
+  groupPage: number,
 ): MessageComponentRow {
   const encodedId = encodeURIComponent(studentId);
   const encodedFilter = encodeFilter(filter);
   return new ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>().addComponents(
     button(
-      `profile-page|${encodedId}|${page - 1}|${scope}|${encodedFilter}|${listPage}`,
+      `profile-page|${encodedId}|${page - 1}|${scope}|${encodedFilter}|${listPage}|${groupPage}`,
       "Previous profile page",
       page === 0,
     ),
     button(
-      `profile-page|${encodedId}|${page + 1}|${scope}|${encodedFilter}|${listPage}`,
+      `profile-page|${encodedId}|${page + 1}|${scope}|${encodedFilter}|${listPage}|${groupPage}`,
       "Next profile page",
       page >= pageCount - 1,
     ),
     button(
-      `profile-back|${scope}|${encodedFilter}|${listPage}`,
+      `profile-back|${scope}|${encodedFilter}|${listPage}|${groupPage}`,
       "Back to students",
       false,
     ),
@@ -133,6 +160,10 @@ async function buildStudentDirectory(
   scope: DirectoryScope,
   filter: string,
   requestedPage: number,
+  clubOverrides: ClubOverrides,
+  schoolOverrides: SchoolOverrides,
+  studentNameOverrides: StudentNameOverrides,
+  groupPage = 0,
 ): Promise<{ content: string; components: MessageComponentRow[] }> {
   const profiles = await loadJoeStudentCatalog(db);
   if (!profiles) {
@@ -146,7 +177,7 @@ async function buildStudentDirectory(
     ? profiles
       .filter((profile) => profile.isReleasedGlobal && profile.baseStudentId === undefined)
       .sort((left, right) => left.name.localeCompare(right.name))
-    : studentsInGroup(profiles, scope, filter);
+    : studentsInGroup(profiles, scope, filter, clubOverrides, schoolOverrides);
   const page = paginate(students, requestedPage, DIRECTORY_PAGE_SIZE);
   const heading = scope === "all"
     ? "Released Global students"
@@ -159,16 +190,17 @@ async function buildStudentDirectory(
   }
 
   const menu = new StringSelectMenuBuilder()
-    .setCustomId(`pick-student|${scope}|${encodeFilter(filter)}|${page.page}`)
+    .setCustomId(`pick-student|${scope}|${encodeFilter(filter)}|${page.page}|${groupPage}`)
     .setPlaceholder("Choose a student to open their profile")
     .addOptions(page.items.map((profile) => {
-      const club = profile.rawProfile.club;
+      const club = studentClubName(profile, clubOverrides);
+      const school = schoolOverrides[profile.school] ?? profile.school;
       const description = [
-        profile.school,
-        typeof club === "string" && club !== "-" ? club : undefined,
+        school,
+        club && club !== "-" ? club : undefined,
       ].filter((value): value is string => Boolean(value)).join(" · ");
       return {
-        label: short(profile.name, 100),
+        label: short(studentDisplayName(profile, studentNameOverrides[profile.id]), 100),
         value: profile.id,
         description: short(description || "Global student", 100),
       };
@@ -178,7 +210,7 @@ async function buildStudentDirectory(
     content: `${heading} · Page ${page.page + 1}/${page.pageCount} · ${page.total} students`,
     components: [
       new ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>().addComponents(menu),
-      studentPageButtons(scope, filter, page.page, page.pageCount),
+      studentPageButtons(scope, filter, page.page, page.pageCount, groupPage),
     ],
   };
 }
@@ -187,6 +219,8 @@ async function buildGroupDirectory(
   db: Database,
   kind: "academy" | "club",
   requestedPage: number,
+  clubOverrides: ClubOverrides,
+  schoolOverrides: SchoolOverrides,
 ): Promise<{ content: string; components: MessageComponentRow[] }> {
   const profiles = await loadJoeStudentCatalog(db);
   if (!profiles) {
@@ -195,7 +229,7 @@ async function buildGroupDirectory(
       components: [],
     };
   }
-  const groups = listStudentGroups(profiles, kind);
+  const groups = listStudentGroups(profiles, kind, clubOverrides, schoolOverrides);
   const page = paginate(groups, requestedPage, DIRECTORY_PAGE_SIZE);
   if (page.total === 0) {
     return { content: `No ${kind}s are available in the cached student catalog.`, components: [] };
@@ -268,6 +302,10 @@ async function updateStudentProfile(
   scope: DirectoryScope,
   filter: string,
   listPage: number,
+  clubOverrides: ClubOverrides,
+  schoolOverrides: SchoolOverrides,
+  studentNameOverrides: StudentNameOverrides,
+  groupPage: number,
 ): Promise<void> {
   const profiles = await loadJoeStudentCatalog(db);
   const profile = profiles?.find((student) => student.id === studentId);
@@ -280,7 +318,12 @@ async function updateStudentProfile(
     return;
   }
 
-  const pages = formatStudentProfilePages(profile);
+  const pages = formatStudentProfilePages(
+    profile,
+    clubOverrides[profile.id],
+    schoolOverrides[profile.school],
+    studentNameOverrides[profile.id],
+  );
   const page = Math.min(Math.max(0, requestedPage), pages.length - 1);
   await interaction.update({
     content: null,
@@ -292,6 +335,7 @@ async function updateStudentProfile(
       scope,
       filter,
       listPage,
+      groupPage,
     )],
   });
 }
@@ -302,8 +346,21 @@ async function updateStudentDirectory(
   scope: DirectoryScope,
   filter: string,
   page: number,
+  clubOverrides: ClubOverrides,
+  schoolOverrides: SchoolOverrides,
+  studentNameOverrides: StudentNameOverrides,
+  groupPage = 0,
 ): Promise<void> {
-  const view = await buildStudentDirectory(db, scope, filter, page);
+  const view = await buildStudentDirectory(
+    db,
+    scope,
+    filter,
+    page,
+    clubOverrides,
+    schoolOverrides,
+    studentNameOverrides,
+    groupPage,
+  );
   await interaction.update(view);
 }
 
@@ -311,17 +368,34 @@ async function handleCommand(
   interaction: Interaction,
   db: Database,
   config: Config,
+  clubOverrides: ClubOverrides,
+  schoolOverrides: SchoolOverrides,
+  studentNameOverrides: StudentNameOverrides,
 ): Promise<void> {
   if (interaction.isChatInputCommand()) {
     switch (interaction.commandName) {
       case "student": {
-        const view = await buildStudentDirectory(db, "all", "", 0);
+        const view = await buildStudentDirectory(
+          db,
+          "all",
+          "",
+          0,
+          clubOverrides,
+          schoolOverrides,
+          studentNameOverrides,
+        );
         await interaction.reply({ ...view, flags: MessageFlags.Ephemeral });
         return;
       }
       case "academy":
       case "club": {
-        const view = await buildGroupDirectory(db, interaction.commandName, 0);
+        const view = await buildGroupDirectory(
+          db,
+          interaction.commandName,
+          0,
+          clubOverrides,
+          schoolOverrides,
+        );
         await interaction.reply({ ...view, flags: MessageFlags.Ephemeral });
         return;
       }
@@ -342,13 +416,24 @@ async function handleCommand(
 
     if (parts[0] === "pick-group") {
       const kind = parts[1] as "academy" | "club";
-      await updateStudentDirectory(interaction, db, kind, selection, 0);
+      await updateStudentDirectory(
+        interaction,
+        db,
+        kind,
+        selection,
+        0,
+        clubOverrides,
+        schoolOverrides,
+        studentNameOverrides,
+        Number(parts[2] ?? "0"),
+      );
       return;
     }
     if (parts[0] === "pick-student") {
       const scope = parts[1] as DirectoryScope;
       const filter = decodeFilter(parts[2] ?? "_");
       const listPage = Number(parts[3] ?? "0");
+      const groupPage = Number(parts[4] ?? "0");
       const profile = (await loadJoeStudentCatalog(db))?.find((student) => student.id === selection);
       if (!profile) {
         await interaction.update({
@@ -358,11 +443,24 @@ async function handleCommand(
         });
         return;
       }
-      const pages = formatStudentProfilePages(profile);
+      const pages = formatStudentProfilePages(
+        profile,
+        clubOverrides[profile.id],
+        schoolOverrides[profile.school],
+        studentNameOverrides[profile.id],
+      );
       await interaction.update({
         content: null,
         embeds: pages[0],
-        components: [studentProfileButtons(profile.id, 0, pages.length, scope, filter, listPage)],
+        components: [studentProfileButtons(
+          profile.id,
+          0,
+          pages.length,
+          scope,
+          filter,
+          listPage,
+          groupPage,
+        )],
       });
       return;
     }
@@ -387,6 +485,10 @@ async function handleCommand(
         parts[1] as DirectoryScope,
         decodeFilter(parts[2] ?? "_"),
         Number(parts[3] ?? "0"),
+        clubOverrides,
+        schoolOverrides,
+        studentNameOverrides,
+        Number(parts[4] ?? "0"),
       );
       return;
     }
@@ -395,6 +497,8 @@ async function handleCommand(
         db,
         parts[1] as "academy" | "club",
         Number(parts[2] ?? "0"),
+        clubOverrides,
+        schoolOverrides,
       );
       await interaction.update(view);
       return;
@@ -412,6 +516,10 @@ async function handleCommand(
         parts[3] as DirectoryScope,
         decodeFilter(parts[4]),
         Number(parts[5]),
+        clubOverrides,
+        schoolOverrides,
+        studentNameOverrides,
+        Number(parts[6] ?? "0"),
       );
       return;
     }
@@ -422,7 +530,22 @@ async function handleCommand(
         parts[1] as DirectoryScope,
         decodeFilter(parts[2]),
         Number(parts[3]),
+        clubOverrides,
+        schoolOverrides,
+        studentNameOverrides,
+        Number(parts[4] ?? "0"),
       );
+      return;
+    }
+    if (parts[0] === "student-back") {
+      const kind = parts[1] as "academy" | "club";
+      await interaction.update(await buildGroupDirectory(
+        db,
+        kind,
+        Number(parts[2] ?? "0"),
+        clubOverrides,
+        schoolOverrides,
+      ));
     }
   }
 }
@@ -451,6 +574,9 @@ export async function registerDirectoryCommands(
   db: Database,
   config: Config,
 ): Promise<void> {
+  const clubOverrides = await loadClubOverrides();
+  const schoolOverrides = await loadSchoolOverrides();
+  const studentNameOverrides = await loadStudentNameOverrides();
   client.on(Events.InteractionCreate, (interaction) => {
     if (
       !interaction.isChatInputCommand()
@@ -459,7 +585,14 @@ export async function registerDirectoryCommands(
     ) {
       return;
     }
-    void handleCommand(interaction, db, config).catch((error: unknown) => {
+    void handleCommand(
+      interaction,
+      db,
+      config,
+      clubOverrides,
+      schoolOverrides,
+      studentNameOverrides,
+    ).catch((error: unknown) => {
       void replyWithFailure(interaction, error);
     });
   });

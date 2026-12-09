@@ -1,5 +1,6 @@
 import type { RoadmapNotification } from "../types/notification.js";
 import type { JoeStudentProfile } from "../types/student.js";
+import { titleCaseText } from "./text-format.js";
 
 export type StudentGroupKind = "academy" | "club";
 
@@ -17,20 +18,26 @@ export function availableStudents(profiles: JoeStudentProfile[]): JoeStudentProf
 function studentGroupValue(
   profile: JoeStudentProfile,
   kind: StudentGroupKind,
+  clubOverrides: Readonly<Record<string, string>>,
+  schoolOverrides: Readonly<Record<string, string>> = {},
 ): string | undefined {
-  const value = kind === "academy" ? profile.school : profile.rawProfile.club;
+  const value = kind === "academy"
+    ? schoolOverrides[profile.school] ?? profile.school
+    : clubOverrides[profile.id] ?? profile.rawProfile.club;
   return typeof value === "string" && value.trim() !== "" && value !== "-"
-    ? value.trim()
+    ? titleCaseText(value.trim())
     : undefined;
 }
 
 export function listStudentGroups(
   profiles: JoeStudentProfile[],
   kind: StudentGroupKind,
+  clubOverrides: Readonly<Record<string, string>> = {},
+  schoolOverrides: Readonly<Record<string, string>> = {},
 ): StudentGroup[] {
   const counts = new Map<string, number>();
   for (const profile of availableStudents(profiles)) {
-    const group = studentGroupValue(profile, kind);
+    const group = studentGroupValue(profile, kind, clubOverrides, schoolOverrides);
     if (group) counts.set(group, (counts.get(group) ?? 0) + 1);
   }
   return [...counts]
@@ -42,9 +49,26 @@ export function studentsInGroup(
   profiles: JoeStudentProfile[],
   kind: StudentGroupKind,
   group: string,
+  clubOverrides: Readonly<Record<string, string>> = {},
+  schoolOverrides: Readonly<Record<string, string>> = {},
 ): JoeStudentProfile[] {
   return availableStudents(profiles)
-    .filter((profile) => studentGroupValue(profile, kind) === group);
+    .filter((profile) => studentGroupValue(
+      profile,
+      kind,
+      clubOverrides,
+      schoolOverrides,
+    ) === group);
+}
+
+export function studentClubName(
+  profile: JoeStudentProfile,
+  clubOverrides: Readonly<Record<string, string>> = {},
+): string | undefined {
+  const value = clubOverrides[profile.id] ?? profile.rawProfile.club;
+  return typeof value === "string" && value.trim() !== ""
+    ? titleCaseText(value.trim())
+    : undefined;
 }
 
 export function availableBosses(

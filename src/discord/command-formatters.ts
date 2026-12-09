@@ -1,5 +1,5 @@
 import { EmbedBuilder } from "discord.js";
-import { humanizeText } from "./text-format.js";
+import { humanizeKey, humanizeText, titleCaseText } from "./text-format.js";
 import type { JoeStudentProfile } from "../types/student.js";
 
 const PROFILE_FIELDS_PER_PAGE = 5;
@@ -50,10 +50,6 @@ const fieldLabels: Readonly<Record<string, string>> = {
   rarity: "Starting Stars",
 };
 
-function humanizeKey(value: string): string {
-  return humanizeText(value);
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -84,7 +80,7 @@ function displayGiftList(value: unknown): string | undefined {
       : gift.rarity === "SR"
         ? " 🟡"
         : "";
-    return [`${humanizeText(gift.name)}${color}`];
+    return [`${titleCaseText(gift.name)}${color}`];
   });
   return gifts.length > 0 ? gifts.join(", ") : "None";
 }
@@ -93,7 +89,7 @@ function displayVariants(value: unknown): string | undefined {
   if (!Array.isArray(value)) return undefined;
   const names = value.flatMap((variant) => (
     isRecord(variant) && typeof variant.name === "string"
-      ? [humanizeText(variant.name)]
+      ? [titleCaseText(variant.name)]
       : []
   ));
   return names.length > 0 ? names.join(", ") : undefined;
@@ -177,7 +173,7 @@ function formatFieldValue(key: string, value: unknown): string | undefined {
       return typeof value === "number" ? `${value / 100}%` : displayValue(value);
     case "equipment":
       return Array.isArray(value) && value.every((item) => typeof item === "string")
-        ? value.map(humanizeText).join(", ")
+        ? value.map(titleCaseText).join(", ")
         : displayValue(value);
     case "atkLevel100":
       return displayValue(value);
@@ -198,14 +194,17 @@ function bondGearField(profile: JoeStudentProfile): { name: string; value: strin
 function profileFields(
   profile: JoeStudentProfile,
   clubOverride?: string,
+  schoolOverride?: string,
 ): Array<{ name: string; value: string }> {
   const fields = Object.entries(profile.rawProfile).flatMap(([key, value]) => {
     if (hiddenFields.has(key) || isLocalizedField(key) || key === "hasBondGearGlobal") {
       return [];
     }
     const display = key === "club" && clubOverride
-      ? humanizeText(clubOverride)
-      : formatFieldValue(key, value);
+      ? titleCaseText(clubOverride)
+      : key === "school" && schoolOverride
+        ? titleCaseText(schoolOverride)
+        : formatFieldValue(key, value);
     if (display === undefined) return [];
     return [{
       name: fieldLabels[key] ?? humanizeKey(key),
@@ -226,7 +225,11 @@ function splitValue(value: string): string[] {
   return chunks.length > 0 ? chunks : ["—"];
 }
 
-export function studentDisplayName(profile: JoeStudentProfile): string {
+export function studentDisplayName(
+  profile: JoeStudentProfile,
+  nameOverride?: string,
+): string {
+  if (nameOverride?.trim()) return nameOverride.trim();
   const firstName = profile.rawProfile.firstName;
   const lastName = profile.rawProfile.lastName;
   const parts = [firstName, lastName]
@@ -237,8 +240,10 @@ export function studentDisplayName(profile: JoeStudentProfile): string {
 export function formatStudentProfilePages(
   profile: JoeStudentProfile,
   clubOverride?: string,
+  schoolOverride?: string,
+  nameOverride?: string,
 ): EmbedBuilder[][] {
-  const fields = profileFields(profile, clubOverride).flatMap((field) => (
+  const fields = profileFields(profile, clubOverride, schoolOverride).flatMap((field) => (
     splitValue(field.value).map((chunk, index, chunks) => ({
       name: chunks.length === 1 ? field.name : `${field.name} (${index + 1}/${chunks.length})`,
       value: chunk,
@@ -250,7 +255,7 @@ export function formatStudentProfilePages(
   for (let page = 0; page < pageCount; page += 1) {
     const embed = new EmbedBuilder()
       .setColor(0x4B8BD9)
-      .setTitle(`Student profile · ${studentDisplayName(profile)}`.slice(0, 256))
+      .setTitle(`Student profile · ${studentDisplayName(profile, nameOverride)}`.slice(0, 256))
       .setDescription(
         `Global release: ${profile.isReleasedGlobal ? "Yes" : "Not yet"} · Page ${page + 1}/${pageCount}`,
       )
