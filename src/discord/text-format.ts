@@ -7,5 +7,17 @@ export function humanizeText(value: string): string {
     .replace(/\bkr\b/gi, "KR")
     .replace(/\btw\b/gi, "TW")
     .replace(/\bcn\b/gi, "CN")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+    .replace(/'S\b/g, "'s")
+    .trim();
+}
+
+export function titleCaseText(value: string): string {
+  return humanizeText(value)
+    .replace(/\b\w/g, (letter, index, text: string) => (
+      text[index - 1] === "'" ? letter.toLowerCase() : letter.toUpperCase()
+    ));
+}
+
+export function humanizeKey(value: string): string {
+  return titleCaseText(value);
 }
