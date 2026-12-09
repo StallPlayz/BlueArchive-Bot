@@ -89,6 +89,12 @@ Commands are registered for the Discord servers the bot is connected to. Each co
 
 Discord select menus show at most 25 options per page; the directories include Previous/Next controls when needed. `/student`, `/academy`, and `/club` list Global-released base students and exclude outfit variants. `/bosses` uses active/upcoming raid entries already stored from Joe's roadmap; it is not a complete encyclopedia of every Blue Archive boss.
 
+Club names can be manually corrected in [`data/club-overrides.json`](./data/club-overrides.json), using each Joe student ID as a key and the display name as its value, for example `{ "aoba": "Freight Logistics Department" }`. Overrides apply to club grouping, student list labels, and profile pages.
+
+School names can be manually corrected in [`data/school-overrides.json`](./data/school-overrides.json), using Joe's school ID (the raw `school` value, such as `Abydos`) as the key and the display name as the value, for example `{ "Abydos": "Abydos High School" }`. One override applies to every student in that school. If an ID is not in the file yet, the bot displays Joe's raw school ID until you add an override. Overrides apply to academy grouping, student list labels, and profile pages.
+
+Student names can be manually corrected in [`data/student-name-overrides.json`](./data/student-name-overrides.json), using the Joe student ID as the key and the display name as the value, for example `{ "shiroko_terror": "Sunaookami Shiroko (Terror)" }`. Overrides apply to student menus and profile titles.
+
 ## Data and offline behavior
 
 - Student profiles, birthday data, Global release statuses, and notification tracking are persisted in PostgreSQL.
